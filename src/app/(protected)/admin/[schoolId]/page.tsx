@@ -56,8 +56,19 @@ function PendingLinks({ schoolId, token }: { schoolId: string; token: string | n
   }, [schoolId, token]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let ignore = false;
+    api
+      .get<PendingFamilyStudent[]>(`/admin/schools/${schoolId}/family-students?review_status=PENDING`, token)
+      .then((data) => {
+        if (!ignore) setItems(data);
+      })
+      .catch((err) => {
+        if (!ignore) setError(err instanceof ApiError ? err.message : "No se pudo cargar la lista.");
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [schoolId, token]);
 
   async function review(id: string, approve: boolean) {
     setBusyId(id);
@@ -125,8 +136,24 @@ function Sessions({ schoolId, token }: { schoolId: string; token: string | null 
   }, [schoolId, token]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let ignore = false;
+    Promise.all([
+      api.get<PickupSession[]>(`/admin/schools/${schoolId}/pickup-sessions`, token),
+      api.get<AcademicYear[]>(`/admin/schools/${schoolId}/academic-years`, token),
+    ])
+      .then(([s, y]) => {
+        if (ignore) return;
+        setSessions(s);
+        setYears(y);
+        if (y[0]) setYearId(y[0].id);
+      })
+      .catch((err) => {
+        if (!ignore) setError(err instanceof ApiError ? err.message : "No se pudo cargar la información.");
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [schoolId, token]);
 
   return (
     <div className="flex flex-col gap-3">

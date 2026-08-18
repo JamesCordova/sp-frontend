@@ -47,8 +47,29 @@ export default function FamilyPage() {
   }, [familyId, token]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let ignore = false;
+    Promise.all([
+      api.get<Family>(`/families/${familyId}`, token),
+      api.get<FamilyStudent[]>(`/families/${familyId}/students`, token),
+      api.get<Authorization[]>(`/families/${familyId}/authorizations`, token),
+    ])
+      .then(([familyData, studentsData, authorizationsData]) => {
+        if (ignore) return;
+        setFamily(familyData);
+        setStudents(studentsData);
+        setAuthorizations(authorizationsData);
+      })
+      .catch((err) => {
+        if (ignore) return;
+        setError(err instanceof ApiError ? err.message : "No se pudo cargar la familia.");
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [familyId, token]);
 
   if (loading) return <Loading label="Cargando familia" />;
   if (error) return <Alert>{error}</Alert>;

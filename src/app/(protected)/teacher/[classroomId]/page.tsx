@@ -32,10 +32,27 @@ export default function TeacherClassroomPage() {
   }, [classroomId, token]);
 
   useEffect(() => {
-    load();
-    const interval = setInterval(load, 5000);
-    return () => clearInterval(interval);
-  }, [load]);
+    let ignore = false;
+    const tick = () => {
+      api
+        .get<PickupRequestQueueItem[]>(`/teacher/classrooms/${classroomId}/queue`, token)
+        .then((data) => {
+          if (ignore) return;
+          setQueue(data);
+          setError(null);
+        })
+        .catch((err) => {
+          if (ignore) return;
+          setError(err instanceof ApiError ? err.message : "No se pudo cargar la cola.");
+        });
+    };
+    tick();
+    const interval = setInterval(tick, 5000);
+    return () => {
+      ignore = true;
+      clearInterval(interval);
+    };
+  }, [classroomId, token]);
 
   return (
     <div className="flex flex-col gap-8">
