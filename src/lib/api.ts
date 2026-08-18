@@ -19,6 +19,22 @@ type RequestOptions = {
   token: string | null;
 };
 
+// FastAPI/Pydantic devuelve `detail` como string en nuestros errores propios,
+// pero como lista de {msg, loc, type} en errores de validación (422).
+function extractDetail(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object" || !("detail" in data)) return fallback;
+  const detail = (data as { detail: unknown }).detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) =>
+        item && typeof item === "object" && "msg" in item ? String((item as { msg: unknown }).msg) : JSON.stringify(item),
+      )
+      .join(" · ");
+  }
+  return JSON.stringify(detail);
+}
+
 async function request<T>(path: string, { method = "GET", body, token }: RequestOptions): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -33,13 +49,16 @@ async function request<T>(path: string, { method = "GET", body, token }: Request
   if (res.status === 204) return undefined as T;
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : undefined;
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    if (!res.ok) throw new ApiError(res.status, `Error ${res.status}: el servidor no respondió correctamente.`);
+    throw new Error("Respuesta inválida del servidor.");
+  }
 
   if (!res.ok) {
-    const detail =
-      (data && typeof data === "object" && "detail" in data && String(data.detail)) ||
-      `Error ${res.status}`;
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, extractDetail(data, `Error ${res.status}`));
   }
 
   return data as T;

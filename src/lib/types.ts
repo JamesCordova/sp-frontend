@@ -35,6 +35,7 @@ export type AcademicYear = {
 
 export type FamilyMember = {
   id: string;
+  family_id: string;
   user_id: string;
   relationship_label: string;
   family_role: "OWNER" | "ADMIN" | "MEMBER";
