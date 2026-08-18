@@ -116,6 +116,33 @@ export type PickupDelivery = {
   observation: string | null;
 };
 
+export type Classroom = {
+  id: string;
+  academic_year_id: string;
+  name: string;
+  grade: string;
+  section: string | null;
+  status: string;
+};
+
+export type Student = {
+  id: string;
+  school_id: string;
+  student_code: string;
+  first_name: string;
+  last_name: string;
+  status: string;
+};
+
+export type SchoolUserRoleItem = {
+  id: string;
+  user_id: string;
+  email: string | null;
+  full_name: string;
+  role: "ADMIN" | "TEACHER" | "PARENT";
+  status: string;
+};
+
 export type PendingFamilyStudent = {
   id: string;
   family_id: string;
