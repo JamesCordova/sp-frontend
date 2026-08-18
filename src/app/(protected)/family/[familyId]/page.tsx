@@ -395,33 +395,93 @@ function PickupSection({
   schoolId: string;
   token: string | null;
 }) {
-  const storageKey = `safe-pickup:last-request:${familyId}`;
   const [session, setSession] = useState<PickupSession | null | undefined>(undefined);
-  const [studentId, setStudentId] = useState(students[0]?.student_id ?? "");
+
+  useEffect(() => {
+    let ignore = false;
+    api
+      .get<PickupSession>(`/schools/${schoolId}/pickup-sessions/current`, token)
+      .then((s) => {
+        if (!ignore) setSession(s);
+      })
+      .catch(() => {
+        if (!ignore) setSession(null);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [schoolId, token]);
+
+  if (session === undefined) return <Loading label="Consultando jornada de recojo" />;
+  if (!session) return <EmptyState>No hay una jornada de recojo abierta hoy.</EmptyState>;
+  if (students.length === 0) return <EmptyState>No tienes estudiantes verificados todavía.</EmptyState>;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {students.map((s) => (
+        <StudentPickupRow
+          key={s.student_id}
+          familyId={familyId}
+          student={s}
+          session={session}
+          eligibleCollectors={members.filter((m) =>
+            authorizations.some(
+              (a) => a.family_member_id === m.id && a.student_id === s.student_id && a.authorized && a.status === "ACTIVE",
+            ),
+          )}
+          token={token}
+        />
+      ))}
+    </div>
+  );
+}
+
+function StudentPickupRow({
+  familyId,
+  student,
+  session,
+  eligibleCollectors,
+  token,
+}: {
+  familyId: string;
+  student: FamilyStudent;
+  session: PickupSession;
+  eligibleCollectors: Family["members"];
+  token: string | null;
+}) {
+  // Clave por familia + estudiante: antes era solo por familia, lo que
+  // bloqueaba pedir el turno de un segundo hijo mientras el primero seguía
+  // activo (ver sección 18 del documento: hermanos deben poder solicitarse
+  // por separado).
+  const storageKey = `safe-pickup:last-request:${familyId}:${student.student_id}`;
   const [collectorId, setCollectorId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [request, setRequest] = useState<PickupRequest | null>(null);
+  const [checkedStorage, setCheckedStorage] = useState(false);
 
   useEffect(() => {
-    api
-      .get<PickupSession>(`/schools/${schoolId}/pickup-sessions/current`, token)
-      .then(setSession)
-      .catch(() => setSession(null));
-  }, [schoolId, token]);
-
-  useEffect(() => {
+    let ignore = false;
     const saved = typeof window !== "undefined" ? window.localStorage.getItem(storageKey) : null;
-    if (saved) {
-      api
-        .get<PickupRequest>(`/pickup/requests/${saved}`, token)
-        .then((r) => {
-          if (!["COMPLETED", "CANCELLED", "REJECTED"].includes(r.status)) setRequest(r);
-        })
-        .catch(() => undefined);
+    if (!saved) {
+      setCheckedStorage(true);
+      return;
     }
+    api
+      .get<PickupRequest>(`/pickup/requests/${saved}`, token)
+      .then((r) => {
+        if (ignore) return;
+        if (!["COMPLETED", "CANCELLED", "REJECTED"].includes(r.status)) setRequest(r);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!ignore) setCheckedStorage(true);
+      });
+    return () => {
+      ignore = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
     if (!request || ["COMPLETED", "CANCELLED", "REJECTED"].includes(request.status)) return;
@@ -434,41 +494,39 @@ function PickupSection({
     return () => clearInterval(interval);
   }, [request, token]);
 
-  const eligibleCollectors = members.filter((m) =>
-    authorizations.some((a) => a.family_member_id === m.id && a.student_id === studentId && a.authorized && a.status === "ACTIVE"),
-  );
-
-  if (session === undefined) return <Loading label="Consultando jornada de recojo" />;
+  if (!checkedStorage) return null;
 
   if (request && !["COMPLETED", "CANCELLED", "REJECTED"].includes(request.status)) {
     return (
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between border border-line px-4 py-3">
-          <span className="font-mono text-2xl text-ink">
-            {request.turn_number ? `#${request.turn_number}` : "—"}
+      <div className="border border-line p-4">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-ink">
+            {student.first_name} {student.last_name}
           </span>
           <Badge>{request.status}</Badge>
         </div>
-        <Button
-          variant="danger"
-          onClick={async () => {
-            const updated = await api.post<PickupRequest>(`/pickup/requests/${request.id}/cancel`, {}, token);
-            setRequest(updated);
-            window.localStorage.removeItem(storageKey);
-          }}
-        >
-          Cancelar solicitud
-        </Button>
+        <div className="mt-3 flex items-center justify-between">
+          <span className="font-mono text-2xl text-ink">
+            {request.turn_number ? `#${request.turn_number}` : "—"}
+          </span>
+          <Button
+            variant="danger"
+            onClick={async () => {
+              const updated = await api.post<PickupRequest>(`/pickup/requests/${request.id}/cancel`, {}, token);
+              setRequest(updated);
+              window.localStorage.removeItem(storageKey);
+            }}
+          >
+            Cancelar solicitud
+          </Button>
+        </div>
       </div>
     );
   }
 
-  if (!session) return <EmptyState>No hay una jornada de recojo abierta hoy.</EmptyState>;
-  if (students.length === 0) return <EmptyState>No tienes estudiantes verificados todavía.</EmptyState>;
-
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-3 border border-line p-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setError(null);
@@ -476,7 +534,7 @@ function PickupSection({
         try {
           const created = await api.post<PickupRequest>(
             "/pickup/requests",
-            { pickup_session_id: session.id, student_id: studentId, intended_collector_member_id: collectorId },
+            { pickup_session_id: session.id, student_id: student.student_id, intended_collector_member_id: collectorId },
             token,
           );
           setRequest(created);
@@ -488,15 +546,11 @@ function PickupSection({
         }
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <SelectField label="Estudiante" value={studentId} onChange={(e) => setStudentId(e.target.value)}>
-          {students.map((s) => (
-            <option key={s.student_id} value={s.student_id}>
-              {s.first_name} {s.last_name}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField label="Quién recoge" value={collectorId} onChange={(e) => setCollectorId(e.target.value)}>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <span className="text-sm font-medium text-ink">
+          {student.first_name} {student.last_name}
+        </span>
+        <SelectField label="Quién recoge" value={collectorId} onChange={(e) => setCollectorId(e.target.value)} className="max-w-xs">
           <option value="">Selecciona...</option>
           {eligibleCollectors.map((m) => (
             <option key={m.id} value={m.id}>
