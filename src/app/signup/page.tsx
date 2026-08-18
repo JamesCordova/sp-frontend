@@ -29,7 +29,14 @@ export default function SignupPage() {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { full_name: fullName } },
+      options: {
+        data: { full_name: fullName },
+        // Sin esto, el enlace de confirmación usa el "Site URL" configurado
+        // en el dashboard de Supabase (Authentication > URL Configuration),
+        // que por defecto es localhost:3000. Con esto, siempre apunta a
+        // donde realmente corre la app (Vercel o local).
+        emailRedirectTo: `${window.location.origin}/login`,
+      },
     });
     setSubmitting(false);
     if (error) {
